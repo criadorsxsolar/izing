@@ -1,7 +1,13 @@
-import { Client as Session } from "whatsapp-web.js";
 import { getWbot } from "../libs/wbot";
 import GetDefaultWhatsApp from "./GetDefaultWhatsApp";
 import Ticket from "../models/Ticket";
+
+// Session interface matching wbot.ts
+interface Session {
+  id: number;
+  sock: any; // WASocket from Baileys
+  tenantId: number;
+}
 
 const GetTicketWbot = async (ticket: Ticket): Promise<Session> => {
   if (!ticket.whatsappId) {

@@ -141,12 +141,40 @@ module.exports = {
   // testLocationInResults: false,
 
   // The glob patterns Jest uses to detect test files
-  testMatch: ["**/__tests__/**/*.spec.ts"]
+  testMatch: ["**/__tests__/**/*.spec.ts"],
 
   // An array of regexp pattern strings that are matched against all test paths, matched tests are skipped
   // testPathIgnorePatterns: [
   //   "/node_modules/"
   // ],
+
+  // Transform ES modules from node_modules
+  transformIgnorePatterns: [
+    "node_modules/(?!(@whiskeysockets/baileys|@hapi))"
+  ],
+
+  // Transform configuration
+  transform: {
+    "^.+\\.ts$": "ts-jest",
+    "^.+\\.js$": "ts-jest"
+  },
+
+  // Module name mapper for ES modules
+  moduleNameMapper: {
+    "^(\\.{1,2}/.*)\\.js$": "$1"
+  },
+
+  // Globals for ts-jest
+  globals: {
+    "ts-jest": {
+      useESM: false,
+      isolatedModules: true,
+      tsconfig: {
+        allowJs: true,
+        esModuleInterop: true
+      }
+    }
+  }
 
   // The regexp pattern or array of patterns that Jest uses to detect test files
   // testRegex: [],

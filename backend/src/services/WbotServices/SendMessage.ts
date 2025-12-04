@@ -1,52 +1,122 @@
 import { join } from "path";
-import { MessageMedia } from "whatsapp-web.js";
+import { readFileSync } from "fs";
+import { proto } from "@whiskeysockets/baileys";
 import Message from "../../models/Message";
 import { logger } from "../../utils/logger";
 import { getWbot } from "../../libs/wbot";
+import { formatJid } from "../../helpers/BaileysJidUtils";
+import { serializeMessageId } from "../../helpers/BaileysSerializeWbotMsgId";
+import AppError from "../../errors/AppError";
 
 const SendMessage = async (message: Message): Promise<void> => {
   logger.info(`SendMessage: ${message.id}`);
-  const wbot = getWbot(message.ticket.whatsappId);
-  let sendedMessage;
+  
+  try {
+    const { sock } = getWbot(message.ticket.whatsappId);
+    const { ticket } = message;
+    const contactNumber = message.contact.number;
+    
+    // Format JID using Baileys format (Requirement 14.5)
+    const jid = formatJid(contactNumber, ticket.isGroup);
 
-  let quotedMsgSerializedId: string | undefined;
-  const { ticket } = message;
-  const contactNumber = message.contact.number;
-  const typeGroup = ticket?.isGroup ? "g" : "c";
-  const chatId = `${contactNumber}@${typeGroup}.us`;
+    // Prepare quoted message context if exists
+    let quoted: proto.IMessage | undefined;
+    if (message.quotedMsg) {
+      // Build quoted message key for Baileys
+      const quotedJid = formatJid(contactNumber, ticket.isGroup);
+      quoted = {
+        key: {
+          remoteJid: quotedJid,
+          fromMe: message.quotedMsg.fromMe,
+          id: message.quotedMsg.messageId
+        }
+      } as proto.IMessage;
+    }
 
-  if (message.quotedMsg) {
-    quotedMsgSerializedId = `${message.quotedMsg.fromMe}_${contactNumber}@${typeGroup}.us_${message.quotedMsg.messageId}`;
-  }
+    let sentMessage: proto.WebMessageInfo;
 
-  if (message.mediaType !== "chat" && message.mediaName) {
-    const customPath = join(__dirname, "..", "..", "..", "public");
-    const mediaPath = join(customPath, message.mediaName);
-    const newMedia = MessageMedia.fromFilePath(mediaPath);
-    sendedMessage = await wbot.sendMessage(chatId, newMedia, {
-      quotedMessageId: quotedMsgSerializedId,
-      linkPreview: false, // fix: send a message takes 2 seconds when there's a link on message body
-      sendAudioAsVoice: true
+    // Handle media messages (Requirement 14.5)
+    if (message.mediaType !== "chat" && message.mediaName) {
+      const customPath = join(__dirname, "..", "..", "..", "public");
+      const mediaPath = join(customPath, message.mediaName);
+      const mediaBuffer = readFileSync(mediaPath);
+
+      // Determine media type and prepare content
+      let messageContent: any = {};
+      
+      if (message.mediaType === "image") {
+        messageContent = {
+          image: mediaBuffer,
+          caption: message.body || undefined
+        };
+      } else if (message.mediaType === "video") {
+        messageContent = {
+          video: mediaBuffer,
+          caption: message.body || undefined
+        };
+      } else if (message.mediaType === "audio" || message.mediaType === "ptt") {
+        messageContent = {
+          audio: mediaBuffer,
+          ptt: message.mediaType === "ptt",
+          mimetype: "audio/ogg; codecs=opus"
+        };
+      } else if (message.mediaType === "document") {
+        messageContent = {
+          document: mediaBuffer,
+          fileName: message.mediaName,
+          mimetype: "application/octet-stream"
+        };
+      } else {
+        // Default to document for unknown types
+        messageContent = {
+          document: mediaBuffer,
+          fileName: message.mediaName
+        };
+      }
+
+      // Add quoted context if exists
+      if (quoted) {
+        messageContent.quoted = quoted;
+      }
+
+      sentMessage = await sock.sendMessage(jid, messageContent);
+    } else {
+      // Handle text messages (Requirement 14.5)
+      const messageContent: any = {
+        text: message.body
+      };
+
+      // Add quoted context if exists
+      if (quoted) {
+        messageContent.quoted = quoted;
+      }
+
+      sentMessage = await sock.sendMessage(jid, messageContent);
+    }
+
+    // Serialize message ID for database storage
+    const messageId = serializeMessageId(sentMessage);
+
+    // Update message in database
+    const messageToUpdate = {
+      messageId,
+      status: "sended",
+      ack: 1 // Sent status
+    };
+
+    await Message.update(messageToUpdate, { where: { id: message.id } });
+
+    logger.info("rabbit::sendedMessage", messageId);
+  } catch (error) {
+    logger.error({
+      message: "Error in SendMessage",
+      error: error.message,
+      stack: error.stack,
+      messageId: message.id,
+      tenantId: message.tenantId
     });
-  } else {
-    sendedMessage = await wbot.sendMessage(chatId, message.body, {
-      quotedMessageId: quotedMsgSerializedId,
-      linkPreview: false // fix: send a message takes 2 seconds when there's a link on message body
-    });
+    throw new AppError("ERR_SENDING_MESSAGE", 500);
   }
-
-  // enviar old_id para substituir no front a mensagem corretamente
-  const messageToUpdate = {
-    ...message,
-    ...sendedMessage,
-    id: message.id,
-    messageId: sendedMessage.id.id,
-    status: "sended"
-  };
-
-  await Message.update({ ...messageToUpdate }, { where: { id: message.id } });
-
-  logger.info("rabbit::sendedMessage", sendedMessage.id.id);
 };
 
 export default SendMessage;

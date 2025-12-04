@@ -1,4 +1,4 @@
-import { Message as WbotMessage, MessageAck } from "whatsapp-web.js";
+import { proto } from "@whiskeysockets/baileys";
 import Message from "../../../models/Message";
 import Ticket from "../../../models/Ticket";
 import { logger } from "../../../utils/logger";
@@ -7,12 +7,61 @@ import ApiMessage from "../../../models/ApiMessage";
 import socketEmit from "../../../helpers/socketEmit";
 import Queue from "../../../libs/Queue";
 
-const HandleMsgAck = async (msg: WbotMessage, ack: MessageAck) => {
+/**
+ * Map Baileys message status to existing ack codes
+ * Requirements: 5.1, 5.2, 5.3, 5.4
+ * 
+ * Baileys Status -> Existing Ack Code:
+ * - ERROR (0) -> 0
+ * - PENDING (1) -> 1
+ * - SERVER_ACK (2) -> 1
+ * - DELIVERY_ACK (3) -> 2
+ * - READ (4) -> 3
+ * - PLAYED (5) -> 3
+ */
+function mapBaileysStatusToAck(status: proto.WebMessageInfo.Status | null | undefined): number {
+  if (status === null || status === undefined) {
+    return 1; // Default to PENDING
+  }
+
+  switch (status) {
+    case proto.WebMessageInfo.Status.ERROR:
+      return 0;
+    case proto.WebMessageInfo.Status.PENDING:
+    case proto.WebMessageInfo.Status.SERVER_ACK:
+      return 1;
+    case proto.WebMessageInfo.Status.DELIVERY_ACK:
+      return 2;
+    case proto.WebMessageInfo.Status.READ:
+    case proto.WebMessageInfo.Status.PLAYED:
+      return 3;
+    default:
+      return 1;
+  }
+}
+
+/**
+ * Handle message acknowledgment updates from Baileys
+ * Updates message status in database and emits Socket.IO events
+ * 
+ * @param messageId - The message ID (just the ID part, not the full serialized ID)
+ * @param status - Baileys message status
+ * @param tenantId - Optional tenant ID for logging context
+ */
+const HandleMsgAck = async (
+  messageId: string,
+  status: proto.WebMessageInfo.Status | null | undefined,
+  tenantId?: number
+) => {
   await new Promise(r => setTimeout(r, 500));
 
   try {
+    // Map Baileys status to existing ack code
+    const ack = mapBaileysStatusToAck(status);
+
+    // Find message by messageId (the ID part of the serialized ID)
     const messageToUpdate = await Message.findOne({
-      where: { messageId: msg.id.id },
+      where: { messageId },
       include: [
         "contact",
         {
@@ -31,6 +80,8 @@ const HandleMsgAck = async (msg: WbotMessage, ack: MessageAck) => {
     if (messageToUpdate) {
       await messageToUpdate.update({ ack });
       const { ticket } = messageToUpdate;
+      
+      // Emit Socket.IO event for status change (Requirement 5.5)
       socketEmit({
         tenantId: ticket.tenantId,
         type: "chat:ack",
@@ -41,7 +92,7 @@ const HandleMsgAck = async (msg: WbotMessage, ack: MessageAck) => {
       if (apiConfig?.externalKey && apiConfig?.urlMessageStatus) {
         const payload = {
           ack,
-          messageId: msg.id.id,
+          messageId,
           ticketId: ticket.id,
           externalKey: apiConfig?.externalKey,
           authToken: apiConfig?.authToken,
@@ -56,7 +107,7 @@ const HandleMsgAck = async (msg: WbotMessage, ack: MessageAck) => {
     }
 
     const messageAPI = await ApiMessage.findOne({
-      where: { messageId: msg.id.id }
+      where: { messageId }
     });
 
     if (messageAPI) {
@@ -64,14 +115,20 @@ const HandleMsgAck = async (msg: WbotMessage, ack: MessageAck) => {
     }
 
     const messageCampaign = await CampaignContacts.findOne({
-      where: { messageId: msg.id.id }
+      where: { messageId }
     });
 
     if (messageCampaign) {
       await messageCampaign.update({ ack });
     }
   } catch (err) {
-    logger.error(err);
+    logger.error({
+      message: "Error handling message acknowledgment",
+      error: err,
+      messageId,
+      tenantId,
+      context: "HandleMsgAck"
+    });
   }
 };
 

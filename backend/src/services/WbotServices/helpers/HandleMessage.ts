@@ -66,6 +66,7 @@ const HandleMessage = async (
           msgContact = await msg.getContact();
         }
 
+        // Handle group participants (Requirement 6.4)
         if (chat.isGroup) {
           let msgGroupContact;
 
@@ -75,13 +76,17 @@ const HandleMessage = async (
             msgGroupContact = await wbot.getContactById(msg.from);
           }
 
-          groupContact = await VerifyContact(msgGroupContact, tenantId);
+          // Pass Baileys socket if available for profile picture fetching
+          const sock = (wbot as any).sock;
+          groupContact = await VerifyContact(msgGroupContact, tenantId, sock);
         }
 
         const unreadMessages = msg.fromMe ? 0 : chat.unreadCount;
 
         // const profilePicUrl = await msgContact.getProfilePicUrl();
-        const contact = await VerifyContact(msgContact, tenantId);
+        // Pass Baileys socket if available for profile picture fetching
+        const sock = (wbot as any).sock;
+        const contact = await VerifyContact(msgContact, tenantId, sock);
         const ticket = await FindOrCreateTicketService({
           contact,
           whatsappId: wbot.id!,
@@ -139,7 +144,16 @@ const HandleMessage = async (
 
         resolve();
       } catch (err) {
-        logger.error(err);
+        logger.error({
+          operation: 'HandleMessage',
+          message: 'Error handling message',
+          sessionId: wbot.id,
+          tenantId: msg.tenantId,
+          messageId: msg.id?.id,
+          from: msg.from,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined
+        });
         reject(err);
       }
     })();

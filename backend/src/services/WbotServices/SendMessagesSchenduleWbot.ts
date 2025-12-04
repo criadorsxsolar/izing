@@ -9,6 +9,15 @@ import SendMessage from "./SendMessage";
 import SendMessageSystemProxy from "../../helpers/SendMessageSystemProxy";
 // import SetTicketMessagesAsRead from "../../helpers/SetTicketMessagesAsRead";
 
+/**
+ * SendMessagesSchenduleWbot - Processes scheduled messages
+ * 
+ * This service fetches pending scheduled messages and sends them through
+ * the appropriate channel (WhatsApp via Baileys, Instagram, or Telegram).
+ * 
+ * Requirements: 14.5 - Maintain backward compatibility with existing services
+ */
+
 const SendMessagesSchenduleWbot = async (): Promise<void> => {
   const currentDate = new Date(
     new Date().toLocaleString("en-US", {
@@ -53,11 +62,16 @@ const SendMessagesSchenduleWbot = async (): Promise<void> => {
   });
 
   for (const message of messages) {
-    logger.info(
-      `Message Schendule SendMessage: ${message.id} | Tenant: ${message.tenantId} `
-    );
+    logger.info({
+      message: "Processing scheduled message",
+      messageId: message.id,
+      tenantId: message.tenantId,
+      channel: message.ticket.channel,
+      scheduleDate: message.scheduleDate
+    });
 
     if (message.ticket.channel !== "whatsapp") {
+      // Handle non-WhatsApp channels (Instagram, Telegram)
       try {
         const sent = await SendMessageSystemProxy({
           ticket: message.ticket,
@@ -66,22 +80,54 @@ const SendMessagesSchenduleWbot = async (): Promise<void> => {
           userId: message.userId
         });
 
-        message.update({
+        await message.update({
           messageId: sent.id?.id || sent.messageId,
           status: "sended",
           ack: 2,
           userId: message.userId
         });
+
+        logger.info({
+          message: "Scheduled message sent successfully",
+          messageId: message.id,
+          tenantId: message.tenantId,
+          channel: message.ticket.channel,
+          sentMessageId: sent.id?.id || sent.messageId
+        });
       } catch (error) {
-        logger.error(
-          "SendMessagesSchenduleWbot > SendMessageSystemProxy",
-          error
-        );
+        logger.error({
+          message: "Error sending scheduled message via non-WhatsApp channel",
+          error: error.message,
+          stack: error.stack,
+          messageId: message.id,
+          tenantId: message.tenantId,
+          channel: message.ticket.channel,
+          ticketId: message.ticket.id
+        });
       }
     } else {
-      await SendMessage(message).catch(e => {
-        logger.error("SendMessagesSchenduleWbot > SendMessage", e);
-      });
+      // Handle WhatsApp channel via Baileys (Requirement 14.5)
+      try {
+        await SendMessage(message);
+        
+        logger.info({
+          message: "Scheduled WhatsApp message sent successfully",
+          messageId: message.id,
+          tenantId: message.tenantId,
+          ticketId: message.ticket.id,
+          whatsappId: message.ticket.whatsappId
+        });
+      } catch (error) {
+        logger.error({
+          message: "Error sending scheduled WhatsApp message",
+          error: error.message,
+          stack: error.stack,
+          messageId: message.id,
+          tenantId: message.tenantId,
+          ticketId: message.ticket.id,
+          whatsappId: message.ticket.whatsappId
+        });
+      }
     }
   }
 };

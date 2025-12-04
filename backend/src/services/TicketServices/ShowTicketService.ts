@@ -2,6 +2,7 @@ import Ticket from "../../models/Ticket";
 import AppError from "../../errors/AppError";
 import Contact from "../../models/Contact";
 import User from "../../models/User";
+import SubscribePresence from "../WbotServices/SubscribePresence";
 
 interface Request {
   id: string | number;
@@ -39,6 +40,15 @@ const ShowTicketService = async ({
 
   if (!ticket || ticket.tenantId !== tenantId) {
     throw new AppError("ERR_NO_TICKET_FOUND", 404);
+  }
+
+  // Subscribe to presence updates for this contact (Requirement 13.2)
+  if (ticket.whatsappId && ticket.contact?.number) {
+    SubscribePresence(
+      ticket.whatsappId,
+      ticket.contact.number,
+      ticket.isGroup || false
+    );
   }
 
   return ticket;
